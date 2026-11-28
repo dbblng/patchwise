@@ -320,9 +320,13 @@ function getCurrentSlotColor(data, now) {
             let col = cur ? cur.color : null;
             let message = cur ? cur.message : null;
             const curPrecip = rawHourly.precipitation[curI] || 0;
-            if (curPrecip >= 0.1) {
+            // Live current-conditions reading can catch light/local drizzle the
+            // hourly forecast grid missed for this slot (found 2026-11-28: a real
+            // field drizzle wasn't in the forecast's precip value for that hour).
+            const livePrecip = data.current ? (data.current.precipitation || 0) : 0;
+            if (curPrecip >= 0.1 || livePrecip >= 0.1) {
                 col = 'red';
-                if (cur && cur.message) message = cur.message;
+                message = livePrecip >= 0.1 && curPrecip < 0.1 ? 'Raining now' : (cur && cur.message) || message;
             }
             return { color: col, message };
         }
