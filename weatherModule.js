@@ -27,7 +27,7 @@
    actively-raining hours), which on a two-rain-event day wiped out the whole
    daytime skating window's dew/wind/temp data, nulling those modifiers and
    forcing a stale PATCHY instead of the DRY a real dew-depression modifier
-   would have produced — now skips only hours with their own precip > 0.1).
+   would have produced — now skips only hours with their own precip >= 0.1).
    2026-11-20: extended the dry-only-modifier/no-WET-from-humidity-alone rule
    (previously only in the null/48h+ bands) to the 6-12h, 12-24h and 24-48h
    bands in both calculateRoadCondition and scoreHourCondition — the 6-12h
@@ -46,7 +46,7 @@ function initWeatherModule() {
         // this file. Distinct from index.html's ?v= cache-bust (which bumps on every
         // push regardless of type) so a build/version display can show "which algo
         // logic is live" without being muddied by unrelated UI changes.
-        ALGO_VERSION: '2026-11-25a'
+        ALGO_VERSION: '2026-11-28a'
     };
 
     /**
@@ -432,7 +432,7 @@ function initWeatherModule() {
             const h = allHours[i];
 
             // Update lastRainIdx if this hour has rain
-            if (h.precip > 0.1) lastRainIdx = i;
+            if (h.precip >= 0.1) lastRainIdx = i;
 
             // hoursSinceRain: how many hours ago was the last rain?
             let hoursSinceRain = null;
@@ -457,14 +457,14 @@ function initWeatherModule() {
             const rainSeverity   = Math.max(peakScore, sustainedScore);
 
             // If this hour itself has rain, hoursSinceRain = 0
-            const effectiveHoursSinceRain = thisPrecip > 0.1 ? 0 : hoursSinceRain;
+            const effectiveHoursSinceRain = thisPrecip >= 0.1 ? 0 : hoursSinceRain;
 
             // How many consecutive hours did the most recent rain event actually last —
             // distinct from rainSeverity (intensity/total amount).
             let rainDurationHours = 0;
             if (lastRainIdx !== null) {
                 for (let k = lastRainIdx; k >= 0; k--) {
-                    if (allHours[k].precip > 0.1) rainDurationHours++;
+                    if (allHours[k].precip >= 0.1) rainDurationHours++;
                     else break;
                 }
             }
@@ -619,7 +619,7 @@ function initWeatherModule() {
                     String(h.t.getDate()).padStart(2,'0') + 'T' +
                     String(h.t.getHours()).padStart(2,'0');
                 // Always force WET for hours with active precipitation
-                hourScores[localKey] = h.precip > 0.1
+                hourScores[localKey] = h.precip >= 0.1
                     ? { status: 'WET', color: 'red', emoji: '🔴' }
                     : h.score;
             }
@@ -656,7 +656,7 @@ function initWeatherModule() {
                 String(h.t.getMonth()+1).padStart(2,'0') + '-' +
                 String(h.t.getDate()).padStart(2,'0') + 'T' +
                 String(h.t.getHours()).padStart(2,'0');
-            const base = h.precip > 0.1
+            const base = h.precip >= 0.1
                 ? { status: 'WET', color: 'red', emoji: '🔴' }
                 : h.score;
             // hoursSinceRain/message travel with the score so any consumer showing this
@@ -739,11 +739,11 @@ function initWeatherModule() {
         // rain hour counts consecutive rain hours further back in time.
         let hoursSinceRain = null, lastRainTime = null, rainDurationHours = 0;
         for (let i = 0; i < pastHours.length; i++) {
-            if (pastHours[i].precip > 0.1) {
+            if (pastHours[i].precip >= 0.1) {
                 lastRainTime = pastHours[i].time;
                 hoursSinceRain = Math.floor((now - lastRainTime) / 3600000);
                 for (let j = i; j < pastHours.length; j++) {
-                    if (pastHours[j].precip > 0.1) rainDurationHours++;
+                    if (pastHours[j].precip >= 0.1) rainDurationHours++;
                     else break;
                 }
                 break;
@@ -825,7 +825,7 @@ function initWeatherModule() {
             // zeroing out their drying modifiers (found 2026-11-15 via a field report
             // where a light rain 3h ago should have resolved to DRY via a strong dew-
             // depression modifier, but came back PATCHY with dew/wind/Δ all null).
-            if (h.precip > 0.1) continue;
+            if (h.precip >= 0.1) continue;
 
             let inSkatingWindow = false;
             for (let di = 0; di < daily.time.length; di++) {
@@ -977,7 +977,7 @@ function initWeatherModule() {
         // any of pastHours/rainSeverity/skating-window stats were built) so the stat
         // chips never show undefined/null just because this hard lock fired — found
         // 2026-11-15 via a field report where sev/dew/wind/Δ all showed as missing.
-        if ((currentWeather && currentWeather.precipitation > 0.1) || hoursSinceRain === 0) {
+        if ((currentWeather && currentWeather.precipitation >= 0.1) || hoursSinceRain === 0) {
             return { status: 'WET', color: 'red', emoji: '🔴', message: rainAgoMsg(0),
                 safe: false, ...extras, hoursSinceRain: 0 };
         }
@@ -1120,16 +1120,16 @@ function initWeatherModule() {
             const t = parseLocalTime(raw);
 
             if (t <= now) {
-                if ((hourly.precipitation[i] || 0) > 0.1) { lastRainTime = t; lastRainIdxLocal = i; }
+                if ((hourly.precipitation[i] || 0) >= 0.1) { lastRainTime = t; lastRainIdxLocal = i; }
                 continue;
             }
             if (t < remainingStart || t > skWinEnd) continue;
 
             const precip = hourly.precipitation[i] || 0;
-            if (precip > 0.1) { lastRainTime = t; lastRainIdxLocal = i; }
+            if (precip >= 0.1) { lastRainTime = t; lastRainIdxLocal = i; }
 
             const hsr = lastRainTime !== null
-                ? (precip > 0.1 ? 0 : Math.round((t - lastRainTime) / 3600000))
+                ? (precip >= 0.1 ? 0 : Math.round((t - lastRainTime) / 3600000))
                 : null;
 
             // Rain duration: consecutive hours of actual rain ending at lastRainIdxLocal —
@@ -1137,7 +1137,7 @@ function initWeatherModule() {
             let rainDurationHours = 0;
             if (lastRainIdxLocal !== null) {
                 for (let k = lastRainIdxLocal; k >= 0; k--) {
-                    if ((hourly.precipitation[k] || 0) > 0.1) rainDurationHours++;
+                    if ((hourly.precipitation[k] || 0) >= 0.1) rainDurationHours++;
                     else break;
                 }
             }
@@ -1312,7 +1312,7 @@ function initWeatherModule() {
     const V2_MAX_WETNESS = 100;
 
     function v2RainAdd(precipMm) {
-        if (precipMm <= 0.1) return 0;
+        if (precipMm < 0.1) return 0;
         if (precipMm < 0.3) return 18;   // trace
         if (precipMm < 3)   return 38;   // light
         if (precipMm < 6)   return 70;   // moderate
@@ -1373,7 +1373,7 @@ function initWeatherModule() {
             const dewpoint = hourly.dewpoint_2m ? (hourly.dewpoint_2m[i] ?? null) : null;
             const temp = hourly.temperature_2m ? (hourly.temperature_2m[i] ?? null) : null;
 
-            const isRainingNow = precip > 0.1;
+            const isRainingNow = precip >= 0.1;
             const add = v2RainAdd(precip);
             if (add > 0) {
                 wetness = Math.min(V2_MAX_WETNESS, wetness + add);

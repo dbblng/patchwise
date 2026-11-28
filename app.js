@@ -320,7 +320,7 @@ function getCurrentSlotColor(data, now) {
             let col = cur ? cur.color : null;
             let message = cur ? cur.message : null;
             const curPrecip = rawHourly.precipitation[curI] || 0;
-            if (curPrecip > 0.1) {
+            if (curPrecip >= 0.1) {
                 col = 'red';
                 if (cur && cur.message) message = cur.message;
             }
@@ -537,7 +537,7 @@ function renderForecastStrip(data) {
     forecastStripEl.innerHTML = currentDays.map((day, idx) => {
         const dayName = day.isToday ? 'Today' : day.dayName;
         if (day.isPast) {
-            const sub = day.precipitation > 0.1 ? day.precipitation.toFixed(1) + 'mm' : 'dry';
+            const sub = day.precipitation >= 0.1 ? day.precipitation.toFixed(1) + 'mm' : 'dry';
             return `
                 <div class="forecast-day past-day" data-idx="${idx}">
                     <div class="fd-name">${dayName}</div>
@@ -614,14 +614,14 @@ function renderHourBox(hour, slot, hourScores, nowPct) {
     let color1 = s1 ? s1.color : null;
     const precip0 = (slot.i0 !== undefined) ? (rawHourly.precipitation[slot.i0] || 0) : 0;
     const precip1 = (slot.i0 !== undefined) ? (rawHourly.precipitation[slot.i0 + 1] || 0) : 0;
-    if (precip0 > 0.1) color0 = 'red';
-    if (color1 !== null && precip1 > 0.1) color1 = 'red';
+    if (precip0 >= 0.1) color0 = 'red';
+    if (color1 !== null && precip1 >= 0.1) color1 = 'red';
     const titleCase = (s) => s ? s.charAt(0) + s.slice(1).toLowerCase() : '?';
     const dotTitle = s1
         ? `${slot.t.getHours()}:00 ${titleCase(s0 && s0.status)} · ${slot.t.getHours() + 1}:00 ${titleCase(s1 && s1.status)}`
         : 'Road condition';
 
-    const hasRain = slot.precip > 0.1;
+    const hasRain = slot.precip >= 0.1;
     const rainClass = hasRain ? 'upcoming-rain' : (slot.isFuture ? 'upcoming-forecast' : 'upcoming-dry');
     const skClass = slot.inSkWin ? ' road-hour-skwin' : '';
 
