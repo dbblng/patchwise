@@ -46,7 +46,7 @@ function initWeatherModule() {
         // this file. Distinct from index.html's ?v= cache-bust (which bumps on every
         // push regardless of type) so a build/version display can show "which algo
         // logic is live" without being muddied by unrelated UI changes.
-        ALGO_VERSION: '2026-11-28a'
+        ALGO_VERSION: '2026-12-01a'
     };
 
     /**
@@ -459,13 +459,24 @@ function initWeatherModule() {
             // If this hour itself has rain, hoursSinceRain = 0
             const effectiveHoursSinceRain = thisPrecip >= 0.1 ? 0 : hoursSinceRain;
 
-            // How many consecutive hours did the most recent rain event actually last —
-            // distinct from rainSeverity (intensity/total amount).
+            // How many hours has this rain event actually been going on for — distinct
+            // from rainSeverity (intensity/total amount). Tolerates a single isolated
+            // dry hour without ending the event (found 2026-12-01: a night of steady
+            // on/off drizzle with one dry hour in the middle was being counted as a
+            // fresh 2h "brief" shower instead of the 12+ hour soaking it actually was,
+            // because one dry hour reset the count to zero). Two or more consecutive
+            // dry hours still ends the event — a single gap is noise, not drying.
             let rainDurationHours = 0;
             if (lastRainIdx !== null) {
+                let dryStreak = 0;
                 for (let k = lastRainIdx; k >= 0; k--) {
-                    if (allHours[k].precip >= 0.1) rainDurationHours++;
-                    else break;
+                    if (allHours[k].precip >= 0.1) {
+                        rainDurationHours++;
+                        dryStreak = 0;
+                    } else {
+                        dryStreak++;
+                        if (dryStreak > 1) break;
+                    }
                 }
             }
 
@@ -736,15 +747,27 @@ function initWeatherModule() {
         // rainDurationHours is distinct from rainSeverity (intensity/total amount) —
         // a brief burst and a long soaking can share the same severity but dry very
         // differently. pastHours is newest-first, so scanning forward from the last
-        // rain hour counts consecutive rain hours further back in time.
+        // rain hour counts consecutive rain hours further back in time. Tolerates a
+        // single isolated dry hour without ending the event (found 2026-12-01: a
+        // night of steady on/off drizzle with one dry hour in the middle was being
+        // counted as a fresh 2h "brief" shower instead of the 12+ hour soaking it
+        // actually was, because one dry hour reset the count to zero). Two or more
+        // consecutive dry hours still ends the event — a single gap is noise, not
+        // drying.
         let hoursSinceRain = null, lastRainTime = null, rainDurationHours = 0;
         for (let i = 0; i < pastHours.length; i++) {
             if (pastHours[i].precip >= 0.1) {
                 lastRainTime = pastHours[i].time;
                 hoursSinceRain = Math.floor((now - lastRainTime) / 3600000);
+                let dryStreak = 0;
                 for (let j = i; j < pastHours.length; j++) {
-                    if (pastHours[j].precip >= 0.1) rainDurationHours++;
-                    else break;
+                    if (pastHours[j].precip >= 0.1) {
+                        rainDurationHours++;
+                        dryStreak = 0;
+                    } else {
+                        dryStreak++;
+                        if (dryStreak > 1) break;
+                    }
                 }
                 break;
             }
@@ -1132,13 +1155,21 @@ function initWeatherModule() {
                 ? (precip >= 0.1 ? 0 : Math.round((t - lastRainTime) / 3600000))
                 : null;
 
-            // Rain duration: consecutive hours of actual rain ending at lastRainIdxLocal —
-            // distinct from severity (intensity/total amount).
+            // Rain duration: how long this rain event has actually been going on for,
+            // ending at lastRainIdxLocal — distinct from severity (intensity/total
+            // amount). Tolerates a single isolated dry hour without ending the event
+            // (found 2026-12-01, see calculateRoadCondition's matching comment).
             let rainDurationHours = 0;
             if (lastRainIdxLocal !== null) {
+                let dryStreak = 0;
                 for (let k = lastRainIdxLocal; k >= 0; k--) {
-                    if ((hourly.precipitation[k] || 0) >= 0.1) rainDurationHours++;
-                    else break;
+                    if ((hourly.precipitation[k] || 0) >= 0.1) {
+                        rainDurationHours++;
+                        dryStreak = 0;
+                    } else {
+                        dryStreak++;
+                        if (dryStreak > 1) break;
+                    }
                 }
             }
 
