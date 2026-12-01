@@ -46,7 +46,7 @@ function initWeatherModule() {
         // this file. Distinct from index.html's ?v= cache-bust (which bumps on every
         // push regardless of type) so a build/version display can show "which algo
         // logic is live" without being muddied by unrelated UI changes.
-        ALGO_VERSION: '2026-12-01a'
+        ALGO_VERSION: '2026-12-01b'
     };
 
     /**
@@ -333,6 +333,12 @@ function initWeatherModule() {
             if      (rainSeverity >= 3)                        base = 2; // very heavy: WET floor
             else if (rainSeverity >= 2 && humidity > 65)       base = 2; // moderate + damp: WET
             else if (rainSeverity >= 2)                        base = 1; // moderate + drier air: PATCHY floor
+            // Sustained light rain (12h+, not a passing shower) stays WET through this
+            // band too — matches calculateRoadCondition's equivalent band. Without this,
+            // a genuinely all-day drizzle dropped straight from WET (1-2h hard lock) to
+            // PATCHY the moment hoursSinceRain ticked past 2, with nothing distinguishing
+            // it from an actually-brief shower (found 2026-12-01).
+            else if (rainSeverity >= 1 && !lightBriefRain)     base = 2; // sustained light rain: WET
             else if (rainSeverity >= 1 && humidity > 65)       base = 1; // light + damp: PATCHY
             else if (rainSeverity >= 1 && hoursSinceRain < 4)  base = 1; // light + dry + recent: PATCHY
             else                                                base = 0; // light + dry + 4–6h: DRY possible
