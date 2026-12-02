@@ -46,7 +46,7 @@ function initWeatherModule() {
         // this file. Distinct from index.html's ?v= cache-bust (which bumps on every
         // push regardless of type) so a build/version display can show "which algo
         // logic is live" without being muddied by unrelated UI changes.
-        ALGO_VERSION: '2026-12-01b'
+        ALGO_VERSION: '2026-12-02a'
     };
 
     /**
@@ -312,7 +312,13 @@ function initWeatherModule() {
         if (hoursSinceRain !== null && hoursSinceRain < 2) {
             const durationHrs = rainDurationHours === undefined ? Infinity : rainDurationHours;
             const lightBriefRain = rainSeverity === 1 && durationHrs < 12;
-            const base = lightBriefRain ? 1 : (rainSeverity >= 1 ? 2 : 1);
+            // Matches calculateRoadCondition's equivalent band: sustained rain can
+            // read WET even when this specific hour's own rainSeverity is 0 (a lull
+            // within a long, still-humid wet spell), via the same minDaytimeHumidity
+            // escalation calculateRoadCondition already had — this band never did
+            // (found 2026-12-02: 2-3 days of rain, 90%+ humidity throughout, stuck
+            // at PATCHY every hour rainSeverity happened to read 0).
+            const base = lightBriefRain ? 1 : ((rainSeverity >= 1 || humidity > 78) ? 2 : 1);
             return { status: BANDS[base], color: ['green','yellow','red'][base], emoji: ['🟢','🟡','🔴'][base] };
         }
 
@@ -466,22 +472,21 @@ function initWeatherModule() {
             const effectiveHoursSinceRain = thisPrecip >= 0.1 ? 0 : hoursSinceRain;
 
             // How many hours has this rain event actually been going on for — distinct
-            // from rainSeverity (intensity/total amount). Tolerates a single isolated
-            // dry hour without ending the event (found 2026-12-01: a night of steady
-            // on/off drizzle with one dry hour in the middle was being counted as a
-            // fresh 2h "brief" shower instead of the 12+ hour soaking it actually was,
-            // because one dry hour reset the count to zero). Two or more consecutive
-            // dry hours still ends the event — a single gap is noise, not drying.
+            // from rainSeverity (intensity/total amount). A dry hour only ends the
+            // event if the air actually had real drying capacity during it (humidity
+            // <=78%, the same "persistently damp" gate used elsewhere) — a dry hour
+            // where humidity stays saturated is just a lull in the same soaked air
+            // mass, not a chance for the surface to dry, so it doesn't break
+            // continuity (found 2026-12-01/02: 2-3 days of rain with gaps here and
+            // there, but humidity never dropping below ~88%, was being chopped into
+            // separate "brief" events by gaps that weren't real drying windows).
             let rainDurationHours = 0;
             if (lastRainIdx !== null) {
-                let dryStreak = 0;
                 for (let k = lastRainIdx; k >= 0; k--) {
                     if (allHours[k].precip >= 0.1) {
                         rainDurationHours++;
-                        dryStreak = 0;
-                    } else {
-                        dryStreak++;
-                        if (dryStreak > 1) break;
+                    } else if (allHours[k].humidity <= 78) {
+                        break;
                     }
                 }
             }
@@ -753,26 +758,24 @@ function initWeatherModule() {
         // rainDurationHours is distinct from rainSeverity (intensity/total amount) —
         // a brief burst and a long soaking can share the same severity but dry very
         // differently. pastHours is newest-first, so scanning forward from the last
-        // rain hour counts consecutive rain hours further back in time. Tolerates a
-        // single isolated dry hour without ending the event (found 2026-12-01: a
-        // night of steady on/off drizzle with one dry hour in the middle was being
-        // counted as a fresh 2h "brief" shower instead of the 12+ hour soaking it
-        // actually was, because one dry hour reset the count to zero). Two or more
-        // consecutive dry hours still ends the event — a single gap is noise, not
-        // drying.
+        // rain hour counts consecutive rain hours further back in time. A dry hour
+        // only ends the event if the air actually had real drying capacity during it
+        // (humidity <=78%, the same "persistently damp" gate used elsewhere) — a dry
+        // hour where humidity stays saturated is just a lull in the same soaked air
+        // mass, not a chance for the surface to dry, so it doesn't break continuity
+        // (found 2026-12-01/02: 2-3 days of rain with gaps here and there, but
+        // humidity never dropping below ~88%, was being chopped into separate
+        // "brief" events by gaps that weren't real drying windows).
         let hoursSinceRain = null, lastRainTime = null, rainDurationHours = 0;
         for (let i = 0; i < pastHours.length; i++) {
             if (pastHours[i].precip >= 0.1) {
                 lastRainTime = pastHours[i].time;
                 hoursSinceRain = Math.floor((now - lastRainTime) / 3600000);
-                let dryStreak = 0;
                 for (let j = i; j < pastHours.length; j++) {
                     if (pastHours[j].precip >= 0.1) {
                         rainDurationHours++;
-                        dryStreak = 0;
-                    } else {
-                        dryStreak++;
-                        if (dryStreak > 1) break;
+                    } else if (pastHours[j].humidity <= 78) {
+                        break;
                     }
                 }
                 break;
@@ -1163,18 +1166,15 @@ function initWeatherModule() {
 
             // Rain duration: how long this rain event has actually been going on for,
             // ending at lastRainIdxLocal — distinct from severity (intensity/total
-            // amount). Tolerates a single isolated dry hour without ending the event
-            // (found 2026-12-01, see calculateRoadCondition's matching comment).
+            // amount). A dry hour only ends the event if humidity also shows real
+            // drying capacity (<=78%) — see calculateRoadCondition's matching comment.
             let rainDurationHours = 0;
             if (lastRainIdxLocal !== null) {
-                let dryStreak = 0;
                 for (let k = lastRainIdxLocal; k >= 0; k--) {
                     if ((hourly.precipitation[k] || 0) >= 0.1) {
                         rainDurationHours++;
-                        dryStreak = 0;
-                    } else {
-                        dryStreak++;
-                        if (dryStreak > 1) break;
+                    } else if ((hourly.relative_humidity_2m[k] || 0) <= 78) {
+                        break;
                     }
                 }
             }
