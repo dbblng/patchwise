@@ -36,6 +36,15 @@
    cold+near-saturated ambient combo manufacture WET with no real rain behind
    it (Trello SteepMap Tasks card #1, field-confirmed via 3 Patchwise
    observations 2026-11-19/20).
+   2026-12-10: fixed day-dot box logic in processForecast — a box clipping the
+   skating window's edge (e.g. 16:00-18:00 box, window ending 16:38) pulled in
+   its partner hour's status even when that hour was entirely outside the
+   window; a box's status now only counts an hour whose window overlap
+   actually falls inside it. Also tightened the RED clause's no-green/some-red
+   shortcut (meant for short windows where the +0.5 margin clause is
+   unreachable) to require red be ≥1/3 of totalWeight, not just clear the
+   absolute REDFLOOR — a mostly-PATCHY day was flipping to RED from a ~10%
+   red sliver. Found live via Highgate, London on 2026-12-10.
    ========================================== */
 
 function initWeatherModule() {
@@ -577,7 +586,7 @@ function initWeatherModule() {
             // ones, so a single marginal hour doesn't swing an otherwise-mostly-green
             // short day to PATCHY the way a flat 80% requirement would.
             // Rules (totalWeight = sum of box overlap-weights, ~window-hours/2):
-            //   RED:   greenWeight<REDFLOOR && redWeight>=REDFLOOR
+            //   RED:   greenWeight<REDFLOOR && redWeight>=REDFLOOR && redWeight>=totalWeight/3
             //          OR redWeight > greenWeight+0.5 && redWeight >= totalWeight*0.6
             //   GREEN: redWeight<REDFLOOR && greenWeight >= totalWeight*greenPct
             //   YELLOW: everything else
@@ -589,14 +598,25 @@ function initWeatherModule() {
                 for (const h of dayHours) {
                     if (h.t.getHours() % 2 !== 0) continue; // one box per even hour
                     const boxStart = h.t.getTime();
+                    const boxMid   = boxStart + 3600000;
                     const boxEnd   = boxStart + 2 * 3600000;
-                    const overlapMs = Math.min(boxEnd, win.end.getTime()) - Math.max(boxStart, win.start.getTime());
+                    const overlapStart = Math.max(boxStart, win.start.getTime());
+                    const overlapEnd   = Math.min(boxEnd, win.end.getTime());
+                    const overlapMs = overlapEnd - overlapStart;
                     if (overlapMs <= 0) continue; // box doesn't overlap the skating window at all
                     const weight = overlapMs / (2 * 3600000);
-                    const partnerIdx = allHoursByTime.get(h.t.getTime() + 3600000);
+                    const partnerIdx = allHoursByTime.get(boxMid);
                     const partner = partnerIdx !== undefined ? allHours[partnerIdx] : null;
-                    const statuses = [h.score.status];
-                    if (partner && partner.score) statuses.push(partner.score.status);
+                    // Only count an hour's status if the window overlap itself actually
+                    // falls inside that hour, not just because it belongs to the box.
+                    // A box clipping the window's edge (e.g. a 16:00-18:00 box with the
+                    // window ending 16:38) was pulling in its partner hour's status
+                    // (17:00, entirely outside the window) even though none of the
+                    // box's overlap touches that hour (found 2026-12-10, Highgate).
+                    const statuses = [];
+                    if (overlapStart < boxMid) statuses.push(h.score.status);
+                    if (overlapEnd > boxMid && partner && partner.score) statuses.push(partner.score.status);
+                    if (statuses.length === 0) statuses.push(h.score.status); // safety fallback
                     const worst = statuses.includes('WET') ? 'WET' : statuses.includes('PATCHY') ? 'PATCHY' : 'DRY';
                     boxWeights.push({ status: worst, weight });
                 }
@@ -610,7 +630,15 @@ function initWeatherModule() {
                 const redThresh   = totalWeight * 0.6;
                 const greenThresh = totalWeight * greenPct;
 
-                const isRed = (greenWeight < REDFLOOR && redWeight >= REDFLOOR) ||
+                // Clause 1 exists for short skating windows where clause 2's +0.5
+                // absolute margin can never be reached (e.g. a single-box window) —
+                // it treats "no green at all" as red-dominated. But PATCHY boxes
+                // count toward neither redWeight nor greenWeight, so on a mostly-
+                // PATCHY day a trivial red sliver just above REDFLOOR used to trip
+                // this clause even at ~10% of totalWeight (found 2026-12-10,
+                // Highgate: redWeight 0.317 of totalWeight 3.175). Now also requires
+                // red to be a meaningful share of the day, not just clear the floor.
+                const isRed = (greenWeight < REDFLOOR && redWeight >= REDFLOOR && redWeight >= totalWeight / 3) ||
                               (redWeight > greenWeight + 0.5 && redWeight >= redThresh);
                 const isGreen = redWeight < REDFLOOR && greenWeight >= greenThresh;
 
