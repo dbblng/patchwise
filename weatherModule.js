@@ -45,6 +45,16 @@
    unreachable) to require red be ≥1/3 of totalWeight, not just clear the
    absolute REDFLOOR — a mostly-PATCHY day was flipping to RED from a ~10%
    red sliver. Found live via Highgate, London on 2026-12-10.
+   2026-12-11: superseded the above box-pairing/weighted-overlap system
+   entirely with a plain per-hour majority vote (Mauro's call, after a second
+   live Highgate case the day after: 4 DRY hours vs 3 PATCHY hours in the
+   skating window still came out PATCHY, because box-pairing an hour with its
+   neighbour and taking the worse of the two discarded a clean PATCHY→DRY
+   transition's good half entirely — a structural bias toward worse outcomes,
+   independent of any threshold tuning). An hour now counts toward the vote
+   only if its midpoint (HH:30) falls strictly inside the skating window;
+   ties broken toward the worse status (WET > PATCHY > DRY). No more boxes,
+   weights, or REDFLOOR — this whole mechanism is gone.
    ========================================== */
 
 function initWeatherModule() {
@@ -548,10 +558,6 @@ function initWeatherModule() {
             };
         };
 
-        // Lookup from timestamp (ms) to allHours index — used to find an hour's paired
-        // partner (the next hour) when building 2-hour day-dot "boxes" below.
-        const allHoursByTime = new Map(allHours.map((h, idx) => [h.t.getTime(), idx]));
-
         // --- Build forecast day objects ---
         const today = new Date(); today.setHours(0, 0, 0, 0);
         let startIndex = 3;
@@ -570,81 +576,48 @@ function initWeatherModule() {
             // All scored future hours for this day
             const dayHours = allHours.filter(h => h.t > now && h.t >= dayStart && h.t < dayEnd && h.score !== null);
 
-            // Day dot: based on 2-hour paired "boxes" that overlap the skating window,
-            // weighted by HOW MUCH of each box actually overlaps it — a box clipping
-            // just a few minutes of the window counts for almost nothing, instead of
-            // the same full weight as a box entirely inside it (found 2026-11-13: an
-            // 08:00 box barely clipping a 9:55 window start was otherwise "almost
-            // irrelevant" in reality but counted as a full box). Each box pairs an even
-            // hour with its next (odd) hour and takes the WORSE of the two, matching
-            // what the hour strip actually displays — unified here as the single
-            // calculation both apps read from, replacing two separately-coded (and
-            // once-disagreeing) implementations.
+            // Day dot: a plain majority vote across individual hour dots that fall
+            // inside the skating window — replaces the old 2-hour box-pairing +
+            // weighted-overlap system (found 2026-12-10/11, Highgate: pairing an
+            // hour with its neighbour and taking the worse of the two could swallow
+            // a real, clean PATCHY→DRY transition — e.g. hour 12 (PATCHY) paired
+            // with hour 13 (DRY) discarded 13's vote entirely — which structurally
+            // biased the day dot toward worse outcomes independent of any threshold
+            // tuning. Majority vote treats every hour equally regardless of pairing.
             //
-            // The green bar also scales with how much skating-window data there is:
-            // short windows (common outside summer) get a more forgiving bar than long
-            // ones, so a single marginal hour doesn't swing an otherwise-mostly-green
-            // short day to PATCHY the way a flat 80% requirement would.
-            // Rules (totalWeight = sum of box overlap-weights, ~window-hours/2):
-            //   RED:   greenWeight<REDFLOOR && redWeight>=REDFLOOR && redWeight>=totalWeight/3
-            //          OR redWeight > greenWeight+0.5 && redWeight >= totalWeight*0.6
-            //   GREEN: redWeight<REDFLOOR && greenWeight >= totalWeight*greenPct
-            //   YELLOW: everything else
+            // An hour counts toward the vote only if its MIDPOINT (HH:30) falls
+            // strictly inside the window — i.e. more than half the hour overlaps it.
+            // A window starting 10:18 includes the 10:00 hour (midpoint 10:30 is
+            // past the 10:18 start); a window ending 16:38 includes the 16:00 hour
+            // (midpoint 16:30 is before the 16:38 end). A window starting exactly
+            // 10:30 would exclude the 10:00 hour (tie goes to exclusion, narrowing
+            // the window rather than padding it).
+            //
+            // Ties are broken toward the worse status (WET > PATCHY > DRY), matching
+            // the long-standing "when in doubt, be cautious" philosophy — but now
+            // only on genuine ties, not as a structural bias baked into pairing.
             let forecastCondition = { status: 'DRY', color: 'green', emoji: '🟢' };
 
-            const REDFLOOR = 0.15; // a red sliver under ~18min of a 2h box doesn't count as "red present"
-            const boxWeights = [];
+            const votingHours = [];
             if (win) {
                 for (const h of dayHours) {
-                    if (h.t.getHours() % 2 !== 0) continue; // one box per even hour
-                    const boxStart = h.t.getTime();
-                    const boxMid   = boxStart + 3600000;
-                    const boxEnd   = boxStart + 2 * 3600000;
-                    const overlapStart = Math.max(boxStart, win.start.getTime());
-                    const overlapEnd   = Math.min(boxEnd, win.end.getTime());
-                    const overlapMs = overlapEnd - overlapStart;
-                    if (overlapMs <= 0) continue; // box doesn't overlap the skating window at all
-                    const weight = overlapMs / (2 * 3600000);
-                    const partnerIdx = allHoursByTime.get(boxMid);
-                    const partner = partnerIdx !== undefined ? allHours[partnerIdx] : null;
-                    // Only count an hour's status if the window overlap itself actually
-                    // falls inside that hour, not just because it belongs to the box.
-                    // A box clipping the window's edge (e.g. a 16:00-18:00 box with the
-                    // window ending 16:38) was pulling in its partner hour's status
-                    // (17:00, entirely outside the window) even though none of the
-                    // box's overlap touches that hour (found 2026-12-10, Highgate).
-                    const statuses = [];
-                    if (overlapStart < boxMid) statuses.push(h.score.status);
-                    if (overlapEnd > boxMid && partner && partner.score) statuses.push(partner.score.status);
-                    if (statuses.length === 0) statuses.push(h.score.status); // safety fallback
-                    const worst = statuses.includes('WET') ? 'WET' : statuses.includes('PATCHY') ? 'PATCHY' : 'DRY';
-                    boxWeights.push({ status: worst, weight });
+                    const mid = h.t.getTime() + 1800000;
+                    if (mid > win.start.getTime() && mid < win.end.getTime()) votingHours.push(h);
                 }
             }
 
-            if (boxWeights.length > 0) {
-                const totalWeight = boxWeights.reduce((a, b) => a + b.weight, 0);
-                const redWeight   = boxWeights.filter(b => b.status === 'WET').reduce((a, b) => a + b.weight, 0);
-                const greenWeight = boxWeights.filter(b => b.status === 'DRY').reduce((a, b) => a + b.weight, 0);
-                const greenPct    = totalWeight >= 6 ? 0.8 : totalWeight >= 3 ? 0.7 : 0.6;
-                const redThresh   = totalWeight * 0.6;
-                const greenThresh = totalWeight * greenPct;
+            if (votingHours.length > 0) {
+                let redCount = 0, yellowCount = 0, greenCount = 0;
+                for (const h of votingHours) {
+                    if (h.score.status === 'WET') redCount++;
+                    else if (h.score.status === 'PATCHY') yellowCount++;
+                    else greenCount++;
+                }
+                const maxN = Math.max(redCount, yellowCount, greenCount);
 
-                // Clause 1 exists for short skating windows where clause 2's +0.5
-                // absolute margin can never be reached (e.g. a single-box window) —
-                // it treats "no green at all" as red-dominated. But PATCHY boxes
-                // count toward neither redWeight nor greenWeight, so on a mostly-
-                // PATCHY day a trivial red sliver just above REDFLOOR used to trip
-                // this clause even at ~10% of totalWeight (found 2026-12-10,
-                // Highgate: redWeight 0.317 of totalWeight 3.175). Now also requires
-                // red to be a meaningful share of the day, not just clear the floor.
-                const isRed = (greenWeight < REDFLOOR && redWeight >= REDFLOOR && redWeight >= totalWeight / 3) ||
-                              (redWeight > greenWeight + 0.5 && redWeight >= redThresh);
-                const isGreen = redWeight < REDFLOOR && greenWeight >= greenThresh;
-
-                if (isRed)        forecastCondition = { status: 'WET',    color: 'red',    emoji: '🔴' };
-                else if (isGreen) forecastCondition = { status: 'DRY',    color: 'green',  emoji: '🟢' };
-                else              forecastCondition = { status: 'PATCHY', color: 'yellow', emoji: '🟡' };
+                if (redCount === maxN)         forecastCondition = { status: 'WET',    color: 'red',    emoji: '🔴' };
+                else if (yellowCount === maxN) forecastCondition = { status: 'PATCHY', color: 'yellow', emoji: '🟡' };
+                else                            forecastCondition = { status: 'DRY',    color: 'green',  emoji: '🟢' };
 
             } else if (dayHours.length > 0) {
                 // No skating window data — fall back to all day hours
