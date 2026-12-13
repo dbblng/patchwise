@@ -470,26 +470,36 @@ async function sendObservation() {
     const { lat, lng, road, hrsVal, slotStatus, checkedAt } = lastCheck;
     let notes = notesInputEl.value.trim();
 
-    // Experimental V2 model (continuous wetness decay) — computed silently and
-    // appended to notes for comparison, with zero effect on anything shown in
-    // the UI. No dedicated Form field yet; piggybacking on notes is a deliberate
-    // shortcut to start collecting comparison data without editing the Google
-    // Form (2026-11-26, see Patchwise Trello "[HIGH PRIORITY] BIG IDEA" card).
+    // V1 original (pre-decay band logic) + experimental V2 model (continuous
+    // wetness decay) — both computed silently and appended to notes for
+    // comparison, with zero effect on anything shown in the UI. "Predicted"
+    // above is now V1.5 (the live decay-patched model, 2026-12-13); V1 is
+    // recomputed fresh here the same way V2 already was, piggybacking on
+    // notes rather than editing the Google Form (2026-11-26 precedent, see
+    // Patchwise Trello "[HIGH PRIORITY] BIG IDEA" card).
     try {
         if (road.rawData) {
-            const v2Scores = weatherModule.computeWetnessV2(road.rawData);
-            const v2Key = checkedAt.getFullYear() + '-' +
+            const key = checkedAt.getFullYear() + '-' +
                 String(checkedAt.getMonth() + 1).padStart(2, '0') + '-' +
                 String(checkedAt.getDate()).padStart(2, '0') + 'T' +
                 String(checkedAt.getHours()).padStart(2, '0');
-            const v2 = v2Scores[v2Key];
+
+            const freshForecast = weatherModule.processForecast(road.rawData, road);
+            const v1 = freshForecast.allHourScoresV1 ? freshForecast.allHourScoresV1[key] : null;
+            if (v1) {
+                const v1Tag = `[V1: ${v1.status}]`;
+                notes = notes ? `${notes} ${v1Tag}` : v1Tag;
+            }
+
+            const v2Scores = weatherModule.computeWetnessV2(road.rawData);
+            const v2 = v2Scores[key];
             if (v2) {
                 const v2Tag = `[V2: ${v2.status}, wetness=${v2.wetness}]`;
                 notes = notes ? `${notes} ${v2Tag}` : v2Tag;
             }
         }
     } catch (e) {
-        console.warn('V2 model comparison failed:', e.message);
+        console.warn('V1/V2 model comparison failed:', e.message);
     }
 
     const body = new URLSearchParams();

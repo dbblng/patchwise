@@ -55,6 +55,20 @@
    only if its midpoint (HH:30) falls strictly inside the skating window;
    ties broken toward the worse status (WET > PATCHY > DRY). No more boxes,
    weights, or REDFLOOR — this whole mechanism is gone.
+   2026-12-13: added a "V1.5" humidity-only-PATCHY decay step in
+   processForecast's hourly loop — a PATCHY reading driven purely by ambient
+   humidity (rainSeverity 0, no real rain behind it) could persist
+   indefinitely as long as humidity stayed above ~78%, found live
+   2026-12-11/12 at Highgate (21+ hours stuck PATCHY, zero rain the entire
+   time). Now bounded by a streak counter scaled to current humidity
+   (78-84% -> 3h, 85-94% -> 5h, 95%+ -> 8h); at expiry resolves to WET only
+   if humidity is still >=95%, otherwise DRY. Streak only resets on a real
+   state change (actual rain, or humidity genuinely dropping back under the
+   floor) so a forced resolution sticks instead of flickering. This is now
+   the live/displayed model (what allHourScores returns) — the original
+   undecayed band logic is preserved in parallel as allHourScoresV1 for
+   comparison-only logging, alongside the existing experimental V2 decay
+   model. ALGO_VERSION bumped to 2026-12-13a.
    ========================================== */
 
 function initWeatherModule() {
@@ -65,7 +79,7 @@ function initWeatherModule() {
         // this file. Distinct from index.html's ?v= cache-bust (which bumps on every
         // push regardless of type) so a build/version display can show "which algo
         // logic is live" without being muddied by unrelated UI changes.
-        ALGO_VERSION: '2026-12-02a'
+        ALGO_VERSION: '2026-12-13a'
     };
 
     /**
@@ -458,6 +472,9 @@ function initWeatherModule() {
         // was the source of the hour-strip/big-dot disagreement bug, 2026-11-11).
         // Track: hoursSinceRain (counting forward), rolling 12h precip for severity
         let lastRainIdx = null;
+        // Consecutive hours of humidity-only PATCHY (rainSeverity 0) leading up to
+        // the current hour — used by the decay step below (V1.5).
+        let patchyStreakHours = 0;
 
         for (let i = 0; i < allHours.length; i++) {
             const h = allHours[i];
@@ -542,6 +559,39 @@ function initWeatherModule() {
                 } else if (prevWorst === 'PATCHY' && cur === 'DRY' && h.humidity >= dryRecoveryThreshold) {
                     h.score = { status: 'PATCHY', color: 'yellow', emoji: '🟡' };
                 }
+            }
+
+            // Snapshot the pre-decay (V1) result for comparison logging, before the
+            // decay step below potentially overrides h.score.
+            h.scoreV1 = h.score;
+
+            // --- Humidity-only PATCHY decay (V1.5) ---
+            // A PATCHY reading driven purely by ambient humidity (rainSeverity 0, not
+            // reinforced by any real rain) was able to persist indefinitely as long as
+            // humidity stayed above the ~78% floor — found live 2026-12-11/12,
+            // Highgate: 21+ straight hours stuck PATCHY with zero rain the entire
+            // time. Now bounded: the allowed window scales with how high humidity
+            // actually is (78-84% -> 3h, 85-94% -> 5h, 95%+ -> 8h); at expiry, resolve
+            // to WET only if humidity is still >=95%, otherwise DRY.
+            //
+            // The streak only resets when the underlying ambient condition itself
+            // breaks — real rain (rainSeverity>0) or humidity genuinely dropping back
+            // under the PATCHY floor (naturally DRY) — NOT merely because this hour
+            // got force-resolved. So once the streak exceeds its threshold it stays
+            // exceeded (monotonically growing) for the rest of the same continuous
+            // humid spell, meaning the forced resolution sticks instead of flickering
+            // back to PATCHY the very next hour.
+            const wasHumidityOnlyPatchy = rainSeverity === 0 && h.score.status === 'PATCHY';
+            if (wasHumidityOnlyPatchy) {
+                patchyStreakHours++;
+                const maxAllowed = h.humidity < 85 ? 3 : h.humidity < 95 ? 5 : 8;
+                if (patchyStreakHours > maxAllowed) {
+                    h.score = h.humidity >= 95
+                        ? { status: 'WET', color: 'red', emoji: '🔴' }
+                        : { status: 'DRY', color: 'green', emoji: '🟢' };
+                }
+            } else {
+                patchyStreakHours = 0;
             }
         }
 
@@ -692,6 +742,28 @@ function initWeatherModule() {
             };
         }
         forecasts.allHourScores = allHourScores;
+
+        // Parallel lookup of pre-decay (V1 original) scores, same shape as
+        // allHourScores above — comparison-only, not read by any live display.
+        // Used to log "what would the original band logic have said" alongside the
+        // live V1.5 decay-patched result, for field-observation accuracy tracking.
+        const allHourScoresV1 = {};
+        for (const h of allHours) {
+            if (h.scoreV1 == null) continue;
+            const localKey = h.t.getFullYear() + '-' +
+                String(h.t.getMonth()+1).padStart(2,'0') + '-' +
+                String(h.t.getDate()).padStart(2,'0') + 'T' +
+                String(h.t.getHours()).padStart(2,'0');
+            const base = h.precip >= 0.1
+                ? { status: 'WET', color: 'red', emoji: '🔴' }
+                : h.scoreV1;
+            allHourScoresV1[localKey] = {
+                ...base,
+                hoursSinceRain: h.hoursSinceRain,
+                message: this._formatHoursSinceRainMessage(h.hoursSinceRain)
+            };
+        }
+        forecasts.allHourScoresV1 = allHourScoresV1;
 
         return forecasts;
     };
